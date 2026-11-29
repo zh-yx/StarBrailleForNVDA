@@ -4,6 +4,7 @@
 
 """NVDA driver addon for the Star Braille display."""
 
+import addonHandler
 import bdDetect
 import inputCore
 from logHandler import log
@@ -26,8 +27,11 @@ except ImportError:
 	# DeviceType remains as the older compatibility name.
 	from bdDetect import DeviceType as ProtocolType
 
+addonHandler.initTranslation()
+
 NAME = "starBraille"
-DESCRIPTION = "Star Braille Display"
+# Translators: The name of a braille display.
+DESCRIPTION = _("Star Braille Display")
 
 # Button physical layout:
 # The six keys are on the user-facing side, in a plane perpendicular to the
