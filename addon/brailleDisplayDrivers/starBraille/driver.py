@@ -9,11 +9,13 @@ When the link is lost, it releases the device and reports it through a callback.
 """
 
 import threading
+import time
 
 from logHandler import log
 
 from . import device, protocol
 from .buttonPoller import ButtonPoller
+from .frameSender import FrameSender
 
 POLL_INTERVAL = 0.05
 STOP_TIMEOUT = 1.0
@@ -41,6 +43,11 @@ class StarBrailleDriver:
 		self._device = None
 		self._device_lock = threading.Lock()
 		self._poller = ButtonPoller(self._emit_button)
+		self._frames = FrameSender(self._write_frame)
+		# Whether the last button query reached the device.
+		# A failing link is not written to, so a second transfer timeout cannot
+		# double the poll cycle and delay unavailability detection.
+		self._link_ok = False
 		self._stop_event = threading.Event()
 		self._poll_thread = None
 
@@ -63,6 +70,8 @@ class StarBrailleDriver:
 		try:
 			self._stop_event.clear()
 			self._poller.reset()
+			self._frames.reset()
+			self._link_ok = False
 			self._device = found
 			self._poll_thread = threading.Thread(
 				target=self._poll_buttons,
@@ -77,6 +86,9 @@ class StarBrailleDriver:
 	def _close(self) -> None:
 		"""Stop the polling thread and release the device."""
 		self._stop_event.set()
+		# Wake the polling thread if it is waiting for the next poll, so the
+		# final frame is sent and shutdown does not wait for the full interval.
+		self._frames.wake()
 		thread, self._poll_thread = self._poll_thread, None
 
 		if (
@@ -102,8 +114,15 @@ class StarBrailleDriver:
 		self._close()
 
 	def display(self, cells) -> None:
-		"""Send up to 40 braille cells to the display."""
-		packet = protocol.build_show_packet(cells)
+		"""Queue up to 40 braille cells for the display.
+
+		Only the newest frame is kept; the polling thread performs the transfer,
+		so slow USB writes will not block the calling thread.
+		"""
+		self._frames.submit(protocol.build_show_packet(cells))
+
+	def _write_frame(self, packet: bytes) -> None:
+		"""Write one display packet while keeping the device open for the write."""
 		with self._device_lock:
 			current = self._device
 			if current is None:
@@ -113,6 +132,22 @@ class StarBrailleDriver:
 			except OSError:
 				# The polling thread detects the broken link later.
 				log.debug("Could not write to the Star Braille display", exc_info=True)
+
+	def _flush_pending(self) -> None:
+		"""Send the newest queued frame if the link still looks healthy."""
+		if self._link_ok:
+			self._frames.send_pending()
+
+	def _wait_next_poll(self) -> None:
+		"""Wait for the next poll, sending frames as soon as they are submitted."""
+		deadline = time.monotonic() + POLL_INTERVAL
+		while not self._stop_event.is_set():
+			remaining = deadline - time.monotonic()
+			if remaining <= 0:
+				return
+			if not self._frames.wait(remaining):
+				return
+			self._flush_pending()
 
 	def _poll_buttons(self) -> None:
 		"""Poll the current button until stopped or the link is lost."""
@@ -124,6 +159,9 @@ class StarBrailleDriver:
 
 		while not self._stop_event.is_set():
 			status = self._query_button()
+			# Writing to a link which just failed would add a second transfer
+			# timeout to the poll cycle and delay unavailability detection.
+			self._link_ok = status not in (QUERY_TIMEOUT, COMMUNICATION_FAILURE)
 
 			if status == QUERY_TIMEOUT:
 				# A missing answer is weaker evidence than a hard error.
@@ -146,7 +184,11 @@ class StarBrailleDriver:
 				reset_attempted = False
 				self._poller.update(status)
 
-			self._stop_event.wait(POLL_INTERVAL)
+			self._flush_pending()
+			self._wait_next_poll()
+
+		# Send the final frame, e.g. the blank frame NVDA displays on terminate.
+		self._flush_pending()
 
 	def _handle_timeout(self, timeouts: int, reset_attempted: bool) -> tuple[int, bool, bool]:
 		"""Update the consecutive timeout state.
