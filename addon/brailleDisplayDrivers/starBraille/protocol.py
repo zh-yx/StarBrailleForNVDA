@@ -14,7 +14,10 @@ COMMAND_QUERY = 0x81
 BUTTON_INDEX = 1
 NO_BUTTON = 0xFF
 
-QUERY_PACKET = bytes((COMMAND_QUERY,)).ljust(PACKET_SIZE, b"\x00")
+# The vendor driver sends only the command byte for a button query and lets the
+# device answer with a full packet.  Writing the 63 zero bytes as well is not
+# needed, so the query is a one-byte transfer.
+QUERY_PACKET = bytes((COMMAND_QUERY,))
 BLANK_PACKET = bytes((COMMAND_SHOW,)).ljust(PACKET_SIZE, b"\x00")
 
 
