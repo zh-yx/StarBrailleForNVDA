@@ -2,10 +2,11 @@
 # Copyright (C) 2026 starBrailleForNVDAAddon contributors
 # This file is covered by the GNU General Public License, version 2 or later.
 
-"""SetupAPI discovery and handshake for the Star Braille display.
+"""SetupAPI discovery of the Star Braille display.
 
-This module owns "which device is ours" and "does it answer the protocol handshake".
- It knows nothing about NVDA and leaves all resource release to :class:`winusb.WinUsbDevice.close`.
+Finds and opens the display device.
+It does not handle waking or readiness checks.
+Resource release is handled by the WinUSB module's device connection close method.
 """
 
 import ctypes
@@ -17,7 +18,6 @@ USB_ID = "VID_04D8&PID_0053"
 _HARDWARE_ID_FRAGMENT = "usb#vid_04d8&pid_0053"
 
 TRANSFER_TIMEOUT_MS = 500
-PROBE_TIMEOUT_MS = 2000
 
 
 class _GUID(ctypes.Structure):
@@ -158,29 +158,26 @@ def is_timeout_error(error: OSError) -> bool:
 	)
 
 
-def find_device(probe_timeout_ms: int = PROBE_TIMEOUT_MS) -> winusb.WinUsbDevice | None:
-	"""Open the first display which answers the protocol handshake."""
+def find_device(timeout_ms: int = TRANSFER_TIMEOUT_MS) -> winusb.WinUsbDevice | None:
+	"""Open the first present display without talking to it.
+
+	Opening is what wakes a sleeping device, but its first answer can take up to
+	a minute, so nothing is transferred here: the timeout is chosen by the
+	caller and the handshake runs on the caller's own thread.
+
+	@param timeout_ms: Transfer timeout the device is opened with.
+	@return: The open device, or ``None`` if no candidate could be opened.
+	"""
 	for path in device_paths():
 		candidate = winusb.WinUsbDevice(
 			path,
 			endpoint_in=protocol.ENDPOINT_IN,
 			endpoint_out=protocol.ENDPOINT_OUT,
-			timeout_ms=probe_timeout_ms,
+			timeout_ms=timeout_ms,
 		)
-		keep = False
 		try:
 			candidate.open()
-			response = candidate.request(
-				protocol.QUERY_PACKET,
-				protocol.PACKET_SIZE,
-			)
-			if protocol.parse_button_response(response) is not None:
-				candidate.set_timeout(TRANSFER_TIMEOUT_MS)
-				keep = True
-				return candidate
 		except OSError:
-			pass
-		finally:
-			if not keep:
-				candidate.close()
+			continue
+		return candidate
 	return None
