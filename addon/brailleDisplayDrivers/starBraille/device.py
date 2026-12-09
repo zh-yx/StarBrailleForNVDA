@@ -150,14 +150,6 @@ def has_device() -> bool:
 	return bool(device_paths())
 
 
-def is_timeout_error(error: OSError) -> bool:
-	"""Return whether a WinUSB error is a transfer timeout/abort."""
-	return getattr(error, "winerror", None) in (
-		winusb.ERROR_SEM_TIMEOUT,
-		winusb.ERROR_OPERATION_ABORTED,
-	)
-
-
 def find_device(timeout_ms: int = TRANSFER_TIMEOUT_MS) -> winusb.WinUsbDevice | None:
 	"""Open the first present display without talking to it.
 

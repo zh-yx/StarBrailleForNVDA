@@ -13,7 +13,7 @@ import time
 
 from logHandler import log
 
-from . import device, protocol
+from . import device, protocol, winusb
 from .buttonPoller import ButtonPoller
 from .frameSender import FrameSender
 
@@ -222,7 +222,7 @@ class StarBrailleDriver:
 			response = open_device.request(protocol.QUERY_PACKET, protocol.PACKET_SIZE)
 		except OSError as error:
 			log.debug("Star Braille button query failed: %s", error)
-			if device.is_timeout_error(error):
+			if winusb.is_timeout_error(error):
 				return QUERY_TIMEOUT
 			return COMMUNICATION_FAILURE
 

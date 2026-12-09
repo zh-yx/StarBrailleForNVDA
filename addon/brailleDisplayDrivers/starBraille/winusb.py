@@ -90,6 +90,14 @@ winusb.WinUsb_WritePipe.argtypes = (
 winusb.WinUsb_WritePipe.restype = wintypes.BOOL
 
 
+def is_timeout_error(error: OSError) -> bool:
+	"""Return whether a WinUSB error is a transfer timeout/abort."""
+	return getattr(error, "winerror", None) in (
+		ERROR_SEM_TIMEOUT,
+		ERROR_OPERATION_ABORTED,
+	)
+
+
 class WinUsbDevice:
 	"""A WinUSB bulk interface opened with shared read/write access."""
 
@@ -225,6 +233,7 @@ class WinUsbDevice:
 			None,
 		):
 			error = ctypes.get_last_error()
+			# A transfer timeout or abort has no data to return; report it as an empty read.
 			if error in (ERROR_SEM_TIMEOUT, ERROR_OPERATION_ABORTED):
 				return b""
 			raise ctypes.WinError(error)
