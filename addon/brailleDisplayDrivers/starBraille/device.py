@@ -151,25 +151,30 @@ def has_device() -> bool:
 
 
 def find_device(timeout_ms: int = TRANSFER_TIMEOUT_MS) -> winusb.WinUsbDevice | None:
-	"""Open the first present display without talking to it.
+	"""Open the first present display and give it a transfer timeout.
 
 	Opening is what wakes a sleeping device, but its first answer can take up to
 	a minute, so nothing is transferred here: the timeout is chosen by the
 	caller and the handshake runs on the caller's own thread.
 
-	@param timeout_ms: Transfer timeout the device is opened with.
-	@return: The open device, or ``None`` if no candidate could be opened.
+	@param timeout_ms: Transfer timeout applied to both pipes.
+	@return: The open device, or ``None`` if no candidate could be prepared.
 	"""
 	for path in device_paths():
 		candidate = winusb.WinUsbDevice(
 			path,
 			endpoint_in=protocol.ENDPOINT_IN,
 			endpoint_out=protocol.ENDPOINT_OUT,
-			timeout_ms=timeout_ms,
 		)
 		try:
 			candidate.open()
 		except OSError:
+			continue
+		# A pipe without a timeout waits forever, which would hide a sleeping or
+		# dead display from the polling thread instead of reporting it, so such a
+		# device is treated like one which cannot be opened.
+		if not candidate.set_timeout(timeout_ms):
+			candidate.close()
 			continue
 		return candidate
 	return None

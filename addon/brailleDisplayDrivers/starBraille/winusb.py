@@ -101,11 +101,12 @@ def is_timeout_error(error: OSError) -> bool:
 class WinUsbDevice:
 	"""A WinUSB bulk interface opened with shared read/write access."""
 
-	def __init__(self, path: str, endpoint_in: int, endpoint_out: int, timeout_ms: int = 500):
+	def __init__(self, path: str, endpoint_in: int, endpoint_out: int):
 		self.path = path
 		self._endpoint_in = endpoint_in
 		self._endpoint_out = endpoint_out
-		self._timeout_ms = timeout_ms
+		# 0 is the WinUSB default and means a transfer never times out.
+		self._timeout_ms = 0
 		self._file = None
 		self._interface = None
 		# Re-entrant because request() holds the lock while calling write().
@@ -144,22 +145,37 @@ class WinUsbDevice:
 			self._file = handle
 			self._interface = interface
 
-		self._apply_timeout()
+	def set_timeout(self, timeout_ms: int) -> bool:
+		"""Set the transfer timeout of both pipes.
 
-	def _apply_timeout(self) -> None:
-		if not self._interface:
-			return
-		timeout = wintypes.ULONG(self._timeout_ms)
-		for endpoint in (self._endpoint_in, self._endpoint_out):
-			winusb.WinUsb_SetPipePolicy(
-				self._interface, endpoint, PIPE_TRANSFER_TIMEOUT,
-				ctypes.sizeof(timeout), ctypes.byref(timeout),
-			)
-
-	def set_timeout(self, timeout_ms: int) -> None:
-		"""Change the transfer timeout of an already open device."""
+		Returns whether both pipes accepted it; timeout_ms then keeps that value.
+		A pipe which refuses it keeps waiting forever, so the caller must close
+		the device in that case.
+		"""
+		interface = self._interface
+		if not interface:
+			return False
+		timeout = wintypes.ULONG(timeout_ms)
+		in_ok = winusb.WinUsb_SetPipePolicy(
+			interface, self._endpoint_in, PIPE_TRANSFER_TIMEOUT,
+			ctypes.sizeof(timeout), ctypes.byref(timeout),
+		)
+		out_ok = winusb.WinUsb_SetPipePolicy(
+			interface, self._endpoint_out, PIPE_TRANSFER_TIMEOUT,
+			ctypes.sizeof(timeout), ctypes.byref(timeout),
+		)
+		if not (in_ok and out_ok):
+			return False
 		self._timeout_ms = timeout_ms
-		self._apply_timeout()
+		return True
+
+	@property
+	def timeout_ms(self) -> int:
+		"""Return the transfer timeout both pipes accepted last.
+
+		0 means no timeout was set, which is the WinUSB default and waits forever.
+		"""
+		return self._timeout_ms
 
 	def abort(self) -> None:
 		"""Abort transfers on both pipes without releasing the handles."""
