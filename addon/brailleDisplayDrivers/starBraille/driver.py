@@ -5,7 +5,10 @@
 """Device lifecycle and button polling for the Star Braille display.
 
 The driver owns the open device, the polling thread and the link state.
-When the link is lost, it releases the device and reports it through a callback.
+A display which has been idle goes to sleep and can need up to a minute to answer,
+so the first query is a handshake which runs on the polling thread and
+is allowed a long timeout; opening a device therefore never blocks user thread.
+When the link is lost, the polling thread releases the device and reports it through a callback.
 """
 
 import threading
@@ -19,6 +22,10 @@ from .frameSender import FrameSender
 
 POLL_INTERVAL = 0.05
 STOP_TIMEOUT = 1.0
+
+# Answering the first query after a sleep was measured taking up to about 50 seconds,
+# so the wake-up gets a timeout with a wide margin.
+AWAKE_TIMEOUT_MS = 100_000
 
 # A timeout is weaker evidence than a hard Win32 error.
 # Reset the pipes after a few timeouts.
@@ -56,6 +63,8 @@ class StarBrailleDriver:
 	def _start(self) -> None:
 		"""Connect to the display and start the polling thread.
 
+		Only opening happens here, so this returns at once; whether the display
+		answers is decided by the polling thread.
 		Calling this while the thread is running is a no-op.
 		"""
 		if self._poll_thread is not None:
@@ -74,7 +83,8 @@ class StarBrailleDriver:
 			self._link_ok = False
 			self._device = found
 			self._poll_thread = threading.Thread(
-				target=self._poll_buttons,
+				target=self._run,
+				args=(found,),
 				name="starBrailleButtonPoller",
 				daemon=True,
 			)
@@ -83,8 +93,72 @@ class StarBrailleDriver:
 			self._close()
 			raise
 
+	def _run(self, current: winusb.WinUsbDevice) -> None:
+		"""Wake the display, then poll it until stopped or the link is lost.
+
+		The device is passed in so this thread releases the device it was given,
+		even if another one has taken its place in the meantime.
+		"""
+		log.info("Star Braille polling thread started")
+		try:
+			if self._wake(current):
+				self._poll_buttons(current)
+			else:
+				self._notify_unavailable()
+		finally:
+			self._release_device(current)
+			log.info("Star Braille polling thread stopped")
+
+	def _wake(self, current: winusb.WinUsbDevice) -> bool:
+		"""Ask once with the wake-up timeout and report whether the link works.
+
+		The timeout is raised for this query only and restored afterwards, so
+		this is the only transfer which may wait a minute.
+		The answer is only taken as proof of the link and not fed to the poller,
+		because a packet queued before the display slept could report a button
+		nobody holds any more.  A display which does not answer at all is left to
+		automatic detection instead of being retried.
+		"""
+		previous = current.timeout_ms
+		if not current.set_timeout(AWAKE_TIMEOUT_MS):
+			log.debugWarning("Could not raise the Star Braille transfer timeout")
+			return False
+
+		started = time.monotonic()
+		try:
+			status = self._query_button(current)
+		finally:
+			restored = current.set_timeout(previous)
+
+		if self._stop_event.is_set():
+			# The transfer was aborted by _close(), not failed.
+			return False
+		if not restored:
+			# Polling would now wait the wake-up timeout on every query.
+			log.debugWarning("Could not restore the Star Braille transfer timeout")
+			return False
+		if status in (QUERY_TIMEOUT, COMMUNICATION_FAILURE):
+			log.info("Star Braille display did not answer within %d seconds", AWAKE_TIMEOUT_MS // 1000)
+			return False
+
+		elapsed = time.monotonic() - started
+		if elapsed > 1:
+			log.info("Star Braille display answered after %.1f seconds", elapsed)
+		else:
+			log.debug("Star Braille display answered at once")
+
+		# The link is proven now, so the newest frame can be shown at once.
+		self._frames.send_pending()
+		return True
+
 	def _close(self) -> None:
-		"""Stop the polling thread and release the device."""
+		"""Stop the polling thread and release the device.
+
+		Every transfer happens on that thread, so the device is released here only
+		once the thread has ended; a thread which is still running releases the
+		device itself, because closing from here would wait for the I/O lock until
+		the current transfer times out.
+		"""
 		self._stop_event.set()
 		# Wake the polling thread if it is waiting for the next poll, so the
 		# final frame is sent and shutdown does not wait for the full interval.
@@ -101,13 +175,26 @@ class StarBrailleDriver:
 				with self._device_lock:
 					current = self._device
 				if current is not None:
+					# abort() ends the waiting transfer without taking the I/O
+					# lock which the polling thread holds meanwhile.
 					current.abort()
 				thread.join(STOP_TIMEOUT)
+			if thread.is_alive():
+				log.debugWarning("Star Braille polling thread did not stop in time")
+				return
 
 		with self._device_lock:
-			current, self._device = self._device, None
-		if current is not None:
-			current.close()
+			current = self._device
+		self._release_device(current)
+
+	def _release_device(self, target: winusb.WinUsbDevice | None) -> None:
+		"""Close one device, from whichever thread holds it now."""
+		if target is None:
+			return
+		with self._device_lock:
+			if self._device is target:
+				self._device = None
+		target.close()
 
 	def terminate(self) -> None:
 		"""Stop polling and release the device."""
@@ -123,6 +210,8 @@ class StarBrailleDriver:
 
 	def _write_frame(self, packet: bytes) -> None:
 		"""Write one display packet while keeping the device open for the write."""
+		# FrameSender calls this without a device argument; on a single device
+		# this is the one the polling thread holds.
 		with self._device_lock:
 			current = self._device
 			if current is None:
@@ -149,7 +238,7 @@ class StarBrailleDriver:
 				return
 			self._flush_pending()
 
-	def _poll_buttons(self) -> None:
+	def _poll_buttons(self, current: winusb.WinUsbDevice) -> None:
 		"""Poll the current button until stopped or the link is lost."""
 		# Failure counters since the last valid answer.
 		timeouts = 0
@@ -158,7 +247,11 @@ class StarBrailleDriver:
 		reset_attempted = False
 
 		while not self._stop_event.is_set():
-			status = self._query_button()
+			status = self._query_button(current)
+			if self._stop_event.is_set():
+				# The transfer was aborted by _close(), not failed.
+				break
+
 			# Writing to a link which just failed would add a second transfer
 			# timeout to the poll cycle and delay unavailability detection.
 			self._link_ok = status not in (QUERY_TIMEOUT, COMMUNICATION_FAILURE)
@@ -166,7 +259,7 @@ class StarBrailleDriver:
 			if status == QUERY_TIMEOUT:
 				# A missing answer is weaker evidence than a hard error.
 				timeouts, reset_attempted, unavailable = self._handle_timeout(
-					timeouts, reset_attempted
+					timeouts, reset_attempted, current
 				)
 				if unavailable:
 					self._notify_unavailable()
@@ -190,7 +283,12 @@ class StarBrailleDriver:
 		# Send the final frame, e.g. the blank frame NVDA displays on terminate.
 		self._flush_pending()
 
-	def _handle_timeout(self, timeouts: int, reset_attempted: bool) -> tuple[int, bool, bool]:
+	def _handle_timeout(
+		self,
+		timeouts: int,
+		reset_attempted: bool,
+		current: winusb.WinUsbDevice,
+	) -> tuple[int, bool, bool]:
 		"""Update the consecutive timeout state.
 
 		Return the new timeout count, whether a reset was attempted,
@@ -200,26 +298,22 @@ class StarBrailleDriver:
 
 		if timeouts >= TIMEOUT_RESET_THRESHOLD and not reset_attempted:
 			reset_attempted = True
-			if self._reset_pipes():
+			if self._reset_pipes(current):
 				log.debug("Reset Star Braille pipes after %d timeouts", timeouts)
 				timeouts = 0
 
 		unavailable = timeouts >= TIMEOUT_UNAVAILABLE_THRESHOLD
 		return timeouts, reset_attempted, unavailable
 
-	def _query_button(self) -> int:
+	def _query_button(self, current: winusb.WinUsbDevice) -> int:
 		"""Return the current button state or a failure value.
 
 		A valid answer is a button id, including NO_BUTTON.
 		QUERY_TIMEOUT means the device did not answer.
 		COMMUNICATION_FAILURE means a hard error or an invalid answer.
 		"""
-		open_device = self._device
-		if open_device is None:
-			return COMMUNICATION_FAILURE
-
 		try:
-			response = open_device.request(protocol.QUERY_PACKET, protocol.PACKET_SIZE)
+			response = current.request(protocol.QUERY_PACKET, protocol.PACKET_SIZE)
 		except OSError as error:
 			log.debug("Star Braille button query failed: %s", error)
 			if winusb.is_timeout_error(error):
@@ -236,20 +330,19 @@ class StarBrailleDriver:
 			return COMMUNICATION_FAILURE
 		return button
 
-	def _reset_pipes(self) -> bool:
+	def _reset_pipes(self, current: winusb.WinUsbDevice) -> bool:
 		"""Try to reset both bulk pipes."""
-		open_device = self._device
-		if open_device is None:
-			return False
 		try:
-			return open_device.reset_pipes()
+			return current.reset_pipes()
 		except Exception:
 			log.debugWarning("Could not reset Star Braille pipes", exc_info=True)
 			return False
 
 	def _notify_unavailable(self) -> None:
-		"""Release the device and report it through the callback."""
-		self._close()
+		"""Report the lost link through the callback."""
+		if self._stop_event.is_set():
+			# terminate() is shutting the driver down.
+			return
 
 		log.info("Star Braille display unavailable")
 		if self._on_unavailable is not None:
