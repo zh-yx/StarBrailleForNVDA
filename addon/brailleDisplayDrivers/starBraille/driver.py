@@ -65,13 +65,8 @@ class StarBrailleDriver:
 
 		Only opening happens here, so this returns at once; whether the display
 		answers is decided by the polling thread.
-		Calling this while the thread is running is a no-op.
+		Called once from __init__: the driver opens one display and never reconnects.
 		"""
-		if self._poll_thread is not None:
-			if self._poll_thread.is_alive():
-				return
-			self._close()
-
 		found = device.find_device()
 		if found is None:
 			raise RuntimeError("No Star Braille display found")
@@ -105,6 +100,9 @@ class StarBrailleDriver:
 				self._poll_buttons(current)
 			else:
 				self._notify_unavailable()
+		except Exception:
+			log.error("Star Braille polling thread failed", exc_info=True)
+			self._notify_unavailable()
 		finally:
 			self._release_device(current)
 			log.info("Star Braille polling thread stopped")
@@ -137,8 +135,11 @@ class StarBrailleDriver:
 			# Polling would now wait the wake-up timeout on every query.
 			log.debugWarning("Could not restore the Star Braille transfer timeout")
 			return False
-		if status in (QUERY_TIMEOUT, COMMUNICATION_FAILURE):
+		if status == QUERY_TIMEOUT:
 			log.info("Star Braille display did not answer within %d seconds", AWAKE_TIMEOUT_MS // 1000)
+			return False
+		if status == COMMUNICATION_FAILURE:
+			log.info("Star Braille display failed the wake-up query")
 			return False
 
 		elapsed = time.monotonic() - started
