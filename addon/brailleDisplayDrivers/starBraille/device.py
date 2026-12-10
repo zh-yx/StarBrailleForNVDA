@@ -145,11 +145,6 @@ def device_paths() -> list[str]:
 	return paths
 
 
-def has_device() -> bool:
-	"""Return whether a display with the expected hardware id is present."""
-	return bool(device_paths())
-
-
 def find_device(timeout_ms: int = TRANSFER_TIMEOUT_MS) -> winusb.WinUsbDevice | None:
 	"""Open the first present display and give it a transfer timeout.
 
