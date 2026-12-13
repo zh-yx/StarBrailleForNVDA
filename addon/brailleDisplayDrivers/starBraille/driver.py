@@ -8,6 +8,7 @@ The driver owns the open device, the polling thread and the link state.
 A display which has been idle goes to sleep and can need up to a minute to answer,
 so the first query is a handshake which runs on the polling thread and
 is allowed a long timeout; opening a device therefore never blocks user thread.
+A display which answers that handshake is reported as ready through a callback.
 When the link is lost, the polling thread releases the device and reports it through a callback.
 """
 
@@ -43,9 +44,10 @@ COMMUNICATION_FAILURE = -1
 class StarBrailleDriver:
 	"""Own the device connection and deliver button events."""
 
-	def __init__(self, on_button=None, on_unavailable=None):
+	def __init__(self, on_button=None, on_unavailable=None, on_ready=None):
 		self._on_button = on_button
 		self._on_unavailable = on_unavailable
+		self._on_ready = on_ready
 
 		self._device = None
 		self._device_lock = threading.Lock()
@@ -97,6 +99,7 @@ class StarBrailleDriver:
 		log.info("Star Braille polling thread started")
 		try:
 			if self._wake(current):
+				self._notify_ready()
 				self._poll_buttons(current)
 			else:
 				self._notify_unavailable()
@@ -338,6 +341,19 @@ class StarBrailleDriver:
 		except Exception:
 			log.debugWarning("Could not reset Star Braille pipes", exc_info=True)
 			return False
+
+	def _notify_ready(self) -> None:
+		"""Report a display which answered the wake-up query."""
+		if self._stop_event.is_set():
+			# terminate() is shutting the driver down.
+			return
+
+		log.info("Star Braille display ready")
+		if self._on_ready is not None:
+			try:
+				self._on_ready()
+			except Exception:
+				log.debugWarning("Error while reporting Star Braille ready", exc_info=True)
 
 	def _notify_unavailable(self) -> None:
 		"""Report the lost link through the callback."""

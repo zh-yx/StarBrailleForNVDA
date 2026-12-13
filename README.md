@@ -7,6 +7,7 @@ An NVDA driver add-on for the integrated braille display of the Word-Star Braill
 - Displays NVDA output on the braille display.
 - Detects routing cursor keys and other hardware buttons and reports them to NVDA.
 - Supports automatic detection and connection to the device by NVDA.
+- Announces when the display is being woken up, is ready, or has disconnected.
 
 ## Installation
 

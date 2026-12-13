@@ -6,7 +6,9 @@
 
 import addonHandler
 import bdDetect
+import core
 import inputCore
+import ui
 from logHandler import log
 
 from . import device, driver, protocol
@@ -32,6 +34,9 @@ addonHandler.initTranslation()
 NAME = "starBraille"
 # Translators: The name of a braille display.
 DESCRIPTION = _("Star Braille Display")
+
+# How long the display gets to answer before the user is told that it is being woken up.
+WAKE_HINT_DELAY_MS = 5_000
 
 # Button physical layout:
 # The six keys are on the user-facing side, in a plane perpendicular to the
@@ -128,18 +133,25 @@ class BrailleDisplayDriver(_BrailleDisplayDriver):
 	def __init__(self, port="auto"):
 		super().__init__()
 		self.numCells = protocol.CELL_COUNT
+		self._device_ready = False
+		self._wake_hint_sent = False
 		self._driver = None
 		self._driver = driver.StarBrailleDriver(
 			on_button=self._on_button,
-			on_unavailable=self._on_unavailable,
+			on_ready=lambda: core.callLater(0, self._on_ready),
+			on_unavailable=lambda: core.callLater(0, self._on_unavailable),
 		)
+		core.callLater(WAKE_HINT_DELAY_MS, self._on_wake_deadline)
 
 	def terminate(self) -> None:
 		"""Clear the display, then stop polling and release the device."""
 		try:
 			super().terminate()
 		finally:
-			current = self._driver
+			current, self._driver = self._driver, None
+			# A terminated driver has nothing left to report, so a late callback
+			# from the polling thread stays silent.
+			self._device_ready = self._wake_hint_sent = False
 			if current is not None:
 				current.terminate()
 
@@ -161,13 +173,38 @@ class BrailleDisplayDriver(_BrailleDisplayDriver):
 		except Exception:
 			log.error("Error while handling a Star Braille button", exc_info=True)
 
+	def _on_wake_deadline(self) -> None:
+		"""Tell the user that the display is being woken up."""
+		if self._device_ready or self._driver is None:
+			return
+		self._wake_hint_sent = True
+		# Translators: Spoken when the display has not answered a few seconds after startup.
+		ui.message(_("Waking up the display, please wait..."))
+
+	def _on_ready(self) -> None:
+		"""Say that the display is ready, and stay quiet if it answered in time."""
+		self._device_ready = True
+		if self._wake_hint_sent:
+			self._wake_hint_sent = False
+			# Translators: Spoken when the display answered after the wake-up message above.
+			ui.message(_("The display is ready"))
+
 	def _on_unavailable(self) -> None:
-		"""Return control to NVDA's automatic detection on the main thread."""
+		"""Announce a display which went away, then return it to detection."""
+		if self._driver is None:
+			return
+		was_ready = self._device_ready
+		hint_sent = self._wake_hint_sent
+		self._device_ready = self._wake_hint_sent = False
+		if was_ready:
+			# Translators: Spoken when a display which had been connected has gone away.
+			ui.message(_("The display has disconnected"))
+		elif hint_sent:
+			# Translators: Spoken when the display never answered, so it was never connected.
+			ui.message(_("The display did not wake up"))
 		try:
 			import braille
-			import core
-
-			core.callLater(0, braille.handler.handleDisplayUnavailable)
+			braille.handler.handleDisplayUnavailable()
 		except Exception:
 			log.debugWarning(
 				"Could not notify NVDA that the Star Braille display is unavailable",

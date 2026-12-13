@@ -8,8 +8,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: 'starBraille' '0.1'\n"
 "Report-Msgid-Bugs-To: 'nvda-translations@groups.io'\n"
-"POT-Creation-Date: 2026-11-29 16:12+0800\n"
-"PO-Revision-Date: 2026-11-29 16:21+0800\n"
+"POT-Creation-Date: 2026-12-13 12:34+0800\n"
+"PO-Revision-Date: 2026-12-13 16:11+0800\n"
 "Last-Translator: Zh-YX <zhyx-work@outlook.com>\n"
 "Language-Team: \n"
 "Language: zh_CN\n"
@@ -21,13 +21,27 @@ msgstr ""
 #. Add-on summary/title, usually the user visible name of the add-on
 #. Translators: Summary/title for this add-on
 #. to be shown on installation and add-on information found in add-on store
-#: addon\brailleDisplayDrivers\starBraille\__init__.py:34 buildVars.py:20
 msgid "Star Braille Display"
 msgstr "文星盲文显示器"
 
+#. Translators: Spoken when the display has not answered a few seconds after startup.
+msgid "Waking up the display, please wait..."
+msgstr "正在唤醒设备，请稍后..."
+
+#. Translators: Spoken when the display answered after the wake-up message above.
+msgid "The display is ready"
+msgstr "设备已就绪"
+
+#. Translators: Spoken when a display which had been connected has gone away.
+msgid "The display has disconnected"
+msgstr "设备已断开"
+
+#. Translators: Spoken when the display never answered, so it was never connected.
+msgid "The display did not wake up"
+msgstr "未唤醒设备"
+
 #. Add-on description
 #. Translators: Long description to be shown for this add-on on add-on information from add-on store
-#: buildVars.py:23
 msgid ""
 "Driver add-on for the integrated braille display of the Word-Star Braille "
 "Laptop,\n"
@@ -36,7 +50,6 @@ msgstr "用于中国盲文出版社文星盲文电脑集成盲文显示器的 NV
 
 #. Brief changelog for this version
 #. Translators: what's new content for the add-on version to be shown in the add-on store
-#: buildVars.py:29
 msgid ""
 "The first version has been released.\n"
 "Implemented basic features."
