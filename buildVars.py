@@ -23,11 +23,10 @@ addon_info = AddonInfo(
 	addon_description=_("""Driver add-on for the integrated braille display of the Word-Star Braille Laptop,
 used by the China Braille Press."""),
 	# version
-	addon_version="0.1",
+	addon_version="0.2",
 	# Brief changelog for this version
 	# Translators: what's new content for the add-on version to be shown in the add-on store
-	addon_changelog=_("""The first version has been released.
-Implemented basic features."""),
+	addon_changelog=_("Improved the user experience and fixed known issues."),
 	# Author(s)
 	addon_author="Zh-Yx <zhyx-work@outlook.com>",
 	# URL for the add-on documentation support
