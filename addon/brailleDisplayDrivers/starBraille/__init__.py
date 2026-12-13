@@ -161,10 +161,14 @@ class BrailleDisplayDriver(_BrailleDisplayDriver):
 		if current is not None:
 			current.display(cells)
 
-	def _on_button(self, button: int) -> None:
+	def _on_button(self, button: int, repeat: bool) -> None:
+		# Routing keys are single-use; do not route the same cell repeatedly.
+		if repeat and 1 <= button <= protocol.CELL_COUNT:
+			return
 		gesture = self._gesture_for_button(button)
 		if gesture is None:
-			log.debug("Unknown Star Braille button id %r", button)
+			if not repeat:
+				log.debug("Unknown Star Braille button id %r", button)
 			return
 		try:
 			inputCore.manager.executeGesture(gesture)

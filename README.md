@@ -8,6 +8,7 @@ Disclaimer: This driver add-on is implemented solely on the basis of a publicly 
 
 - Displays NVDA output on the braille display.
 - Detects routing cursor keys and other hardware buttons and reports them to NVDA.
+- Repeats a held function key: the first repeat comes after half a second, then one every tenth of a second. Routing keys act once.
 - Supports automatic detection and connection to the device by NVDA.
 - Announces the device status when the device is started or woken up, such as waking up, ready, did not wake up, or disconnected.
 

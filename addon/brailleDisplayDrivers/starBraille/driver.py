@@ -368,10 +368,10 @@ class StarBrailleDriver:
 			except Exception:
 				log.debugWarning("Error while reporting Star Braille unavailable", exc_info=True)
 
-	def _emit_button(self, button: int) -> None:
+	def _emit_button(self, button: int, repeat: bool) -> None:
 		if self._on_button is None:
 			return
 		try:
-			self._on_button(button)
+			self._on_button(button, repeat)
 		except Exception:
 			log.error("Error while handling a Star Braille button", exc_info=True)
