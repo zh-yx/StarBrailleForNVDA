@@ -2,16 +2,20 @@
 
 An NVDA driver add-on for the integrated braille display of the Word-Star Braille Laptop, used by the China Braille Press.
 
+Disclaimer: This driver add-on is implemented solely on the basis of a publicly available communication protocol. It is not official software from the device manufacturer, and it contains no proprietary code, firmware or other software components of the manufacturer. Users should be clearly aware that this add-on is in no way affiliated with the device manufacturer. Any legal liability and risk arising from the use of this add-on is borne entirely by the user.
+
 ## Features
 
 - Displays NVDA output on the braille display.
 - Detects routing cursor keys and other hardware buttons and reports them to NVDA.
 - Supports automatic detection and connection to the device by NVDA.
-- Announces when the display is being woken up, is ready, or has disconnected.
+- Announces the device status when the device is started or woken up, such as waking up, ready, did not wake up, or disconnected.
 
 ## Installation
 
 Download the latest add-on package from the GitHub Releases page and install it in NVDA.
+
+Please make sure the driver for the corresponding device is installed and configured on your computer. It is recommended to get the latest driver version from the device manufacturer's official website.
 
 ## Button Layout
 
@@ -30,3 +34,7 @@ The Word-Star Braille Laptop is currently supported. Its button layout is descri
   6. `nextLine` — default: next line
 
 The `buttonLeft` and `buttonRight` gestures are intended as user-customizable keys. Their default actions can be changed in NVDA's Input Gestures dialog.
+
+## Acknowledgements
+
+Thanks to DeepSeek for its contributions to code writing, documentation and more.
